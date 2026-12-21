@@ -5,7 +5,11 @@ title: Rego rule packs
 
 # Rego rule packs
 
-KubeAtlas v1.0 ships with eight built-in edge types (OWNS, USES_CONFIGMAP, …) that cover everything in the core Kubernetes API. Edges that depend on CRDs — Route → Service in OpenShift, Certificate → Secret in cert-manager, and similar — come from **Rego rule packs** loaded at startup.
+KubeAtlas derives `OWNS` edges from standard Kubernetes
+`metadata.ownerReferences` on discovered custom resources without
+requiring a rule pack. Operator-specific relationships, such as
+Route → Service in OpenShift and Certificate → Secret in cert-manager,
+can be derived through **Rego rule packs** loaded at startup.
 
 This page is the contract between the rule-pack authors in `lithastra/kubeatlas-rules` and the engine in `pkg/extractor/rego`.
 
@@ -43,7 +47,8 @@ Three pieces:
 
 KubeAtlas does **not** require a restart when an authorised CRD shows up. The
 CRD informer reacts to add/update events, registers the per-CRD informer, and
-starts feeding instances into the Rego engine. Before installing a third-party
+starts extracting ownership relationships and evaluating any loaded
+Rego rule packs. Before installing a third-party
 pack, grant the KubeAtlas ServiceAccount `get`, `list`, and `watch` only on that
 pack's exact non-core API groups and resources. A typical sequence:
 

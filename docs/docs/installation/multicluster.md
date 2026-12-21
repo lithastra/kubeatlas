@@ -78,6 +78,15 @@ grant permissions or read Secret objects. A denied or unavailable endpoint
 retains explicit discovery/list/watch coverage gaps; it is not a safe-change
 or operator-absence assertion.
 
+Custom resource ownership is reconciled independently for each member.
+Both endpoints of a metadata-derived `OWNS` edge retain the member's
+cluster ID. Changing ownership in one member does not modify ownership
+in another member with identically named resources.
+
+Ownership extraction uses metadata already available to the collector
+and requires no additional Kubernetes API requests. The existing member collection
+permissions still apply.
+
 Removing a member or shutting down cancels all of its collectors and waits for
 in-flight dynamic callbacks before the name can be reattached. Other members
 continue independently.
