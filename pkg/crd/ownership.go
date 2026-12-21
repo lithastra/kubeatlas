@@ -5,6 +5,7 @@ package crd
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/lithastra/kubeatlas/pkg/discovery"
@@ -29,13 +30,41 @@ func (d *Discovery) reconcileCRDEdges(
 	// Kubernetes owner references are independent of operator-specific
 	// rule packs. Derive ownership edges even when Rego is disabled.
 	edges, err := (extractor.OwnsExtractor{}).Extract(ctx, r, nil)
-	ownerCount := len(edges)
+
 	canPrune := err == nil && graph.ValidResourceVersion(r)
 	if err != nil {
 		coverage.RecordGap(gvr, operations.CoverageExtractionFailed, time.Now())
 		d.logger.Warn("ownership extraction failed",
 			"id", r.ID(), "err", err)
 	}
+
+	// OwnsExtractor emits one edge per reference in metadata order. A
+	// namespaced child may instead reference a cluster-scoped owner. Only
+	// an exact UID match in this member overrides the normal namespace.
+	owners := edges[:0]
+	for i, edge := range edges {
+		ref := r.OwnerReferences[i]
+		if r.Namespace != "" && ref.UID != "" {
+			id := graph.Resource{ClusterID: r.ClusterID, Kind: ref.Kind, Name: ref.Name}.ID()
+			owner, lookupErr := d.store.GetResource(ctx, id)
+			if ctx.Err() != nil {
+				return
+			}
+			var missing graph.ErrNotFound
+			switch {
+			case lookupErr == nil && owner.UID == ref.UID && owner.ID() == id:
+				edge.To = id
+			case lookupErr != nil && !errors.As(lookupErr, &missing):
+				coverage.RecordGap(gvr, operations.CoveragePersistenceFailed, time.Now())
+				d.logger.Warn("resolve CRD owner scope failed", "id", id, "err", lookupErr)
+				canPrune = false
+				continue
+			}
+		}
+		owners = append(owners, edge)
+	}
+	edges = owners
+	ownerCount := len(edges)
 
 	if d.rego != nil {
 		regoEdges, err := d.rego.EvaluateForResource(ctx, r)

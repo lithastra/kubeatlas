@@ -105,10 +105,13 @@ Incomplete extraction or failed edge upserts prevent stale ownership
 pruning. A subsequent successful observation can retry reconciliation,
 including when the resource version is unchanged.
 
-The ownership extractor uses the child's namespace when constructing
-the owner identity. It does not resolve a cluster-scoped owner of a
-namespaced child. Ownership edges describe observed references and
-do not establish deletion safety.
+For a namespaced custom resource, the collector checks the graph store
+for a cluster-scoped owner with the referenced kind, name and UID in the
+same member. Without a verified match it uses the child's namespace.
+If the owner arrives later, the next child observation can correct the
+edge even when the child version is unchanged. This lookup makes no
+Kubernetes API requests. Ownership edges describe observed references
+and do not establish deletion safety.
 
 ### Data acquisition (`pkg/discovery`)
 

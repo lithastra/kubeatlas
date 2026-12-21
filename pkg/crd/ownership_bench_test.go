@@ -15,9 +15,15 @@ import (
 
 type ownershipBenchStore struct {
 	graph.GraphStore
+	lookups int64
 	reads   int64
 	writes  int64
 	deletes int64
+}
+
+func (s *ownershipBenchStore) GetResource(ctx context.Context, id string) (graph.Resource, error) {
+	s.lookups++
+	return s.GraphStore.GetResource(ctx, id)
 }
 
 func (s *ownershipBenchStore) ListEdges(
@@ -47,9 +53,9 @@ func (s *ownershipBenchStore) DeleteEdge(
 }
 
 func BenchmarkCRDOwnership(b *testing.B) {
-	a := graph.OwnerRef{Kind: "ConfigMap", Name: "parent-a"}
-	c := graph.OwnerRef{Kind: "ConfigMap", Name: "parent-c"}
-	second := graph.OwnerRef{Kind: "ConfigMap", Name: "parent-b"}
+	a := graph.OwnerRef{Kind: "ConfigMap", Name: "parent-a", UID: "uid-a"}
+	c := graph.OwnerRef{Kind: "ConfigMap", Name: "parent-c", UID: "uid-c"}
+	second := graph.OwnerRef{Kind: "ConfigMap", Name: "parent-b", UID: "uid-b"}
 
 	cases := []struct {
 		name   string
@@ -131,6 +137,7 @@ func BenchmarkCRDOwnership(b *testing.B) {
 			// Establish the initial graph outside the timed section.
 			d.reconcileCRDEdges(ctx, coverageFooGVR, r, token)
 
+			store.lookups = 0
 			store.reads = 0
 			store.writes = 0
 			store.deletes = 0
@@ -155,6 +162,7 @@ func BenchmarkCRDOwnership(b *testing.B) {
 			}
 
 			b.StopTimer()
+			b.ReportMetric(float64(store.lookups)/float64(b.N), "owner-lookups/op")
 
 			b.ReportMetric(
 				float64(store.reads)/float64(b.N),

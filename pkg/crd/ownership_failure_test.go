@@ -24,6 +24,21 @@ type ownershipFailureStore struct {
 	cancel    context.CancelFunc
 }
 
+func (s *ownershipFailureStore) GetResource(ctx context.Context, id string) (graph.Resource, error) {
+	if id == "/ConfigMap/parent-b" {
+		switch s.failure {
+		case "lookup":
+			s.triggered = true
+			return graph.Resource{}, errors.New("synthetic owner lookup failure")
+		case "cancel-lookup":
+			s.triggered = true
+			s.cancel()
+			return graph.Resource{}, ctx.Err()
+		}
+	}
+	return s.GraphStore.GetResource(ctx, id)
+}
+
 func (s *ownershipFailureStore) ListEdges(
 	ctx context.Context,
 	id string,
@@ -76,6 +91,8 @@ func (s *ownershipFailureStore) DeleteEdge(
 
 func TestCRDOwnershipFailureRecovery(t *testing.T) {
 	for _, stage := range []string{
+		"lookup",
+		"cancel-lookup",
 		"list",
 		"upsert",
 		"delete",
@@ -183,6 +200,7 @@ func TestCRDOwnershipFailureRecovery(t *testing.T) {
 			}
 
 			if stage == "cancel" ||
+				stage == "cancel-lookup" ||
 				stage == "cancel-list" ||
 				stage == "cancel-upsert" ||
 				stage == "cancel-delete" {
