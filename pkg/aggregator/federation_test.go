@@ -197,3 +197,39 @@ func equalStrings(a, b []string) bool {
 	}
 	return true
 }
+
+func TestMergeClustersInNamespaceScopesBothEndpoints(t *testing.T) {
+	ctx := context.Background()
+	s := memory.New()
+	a := graph.Resource{ClusterID: "edge", Namespace: "test", Kind: "Pod", Name: "api"}
+	b := graph.Resource{ClusterID: "edge", Namespace: "test", Kind: "ConfigMap", Name: "config"}
+	other := graph.Resource{ClusterID: "edge", Namespace: "default", Kind: "Pod", Name: "api"}
+	for _, r := range []graph.Resource{a, b, other} {
+		if err := s.UpsertResource(ctx, r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, e := range []graph.Edge{
+		{From: a.ID(), To: b.ID(), Type: graph.EdgeTypeUsesConfigMap},
+		{From: other.ID(), To: b.ID(), Type: graph.EdgeTypeUsesConfigMap},
+		{From: a.ID(), To: other.ID(), Type: graph.EdgeTypeRoutesTo},
+	} {
+		if err := s.UpsertEdge(ctx, e); err != nil {
+			t.Fatal(err)
+		}
+	}
+	view, err := MergeClustersInNamespace(ctx, s, []string{"edge"}, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(view.Nodes) != 2 || len(view.Edges) != 1 || view.Edges[0].From != a.ID() || view.Edges[0].To != b.ID() {
+		t.Fatalf("unexpected namespace graph: %+v", view)
+	}
+	empty, err := MergeClustersInNamespace(ctx, s, []string{"edge"}, "missing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if empty.Nodes == nil || empty.Edges == nil || len(empty.Nodes)+len(empty.Edges) != 0 {
+		t.Fatalf("want empty JSON arrays: %+v", empty)
+	}
+}

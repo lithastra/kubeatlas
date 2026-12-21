@@ -43,6 +43,9 @@ func TestFederationClusters_FederatedModeListsAttached(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status = %d, body=%s", resp.StatusCode, raw)
 	}
+	if body["resourceDetails"] != true {
+		t.Fatal("missing member resource detail capability")
+	}
 	if body["mode"] != "federated" {
 		t.Errorf("mode = %v, want federated", body["mode"])
 	}
@@ -216,5 +219,76 @@ func TestFederationClusters_EmptyConfiguredFederationIsNotStandalone(t *testing.
 	resp, _ := getJSON(t, base+"/api/v1/federation/clusters", &body)
 	if resp.StatusCode != 200 || body.Mode != "federated" || body.Clusters == nil || len(body.Clusters) != 0 {
 		t.Fatal("empty federation was advertised as safe unlabelled standalone scope")
+	}
+}
+
+func TestFederationGraph_NamespaceFilter(t *testing.T) {
+	seed := func(s graph.GraphStore) {
+		ctx := context.Background()
+
+		for _, r := range []graph.Resource{
+			{Kind: "Pod", Name: "api", Namespace: "default", ClusterID: "central"},
+			{Kind: "Pod", Name: "api", Namespace: "default", ClusterID: "edge"},
+			{Kind: "Pod", Name: "demo", Namespace: "test", ClusterID: "edge"},
+		} {
+			if err := s.UpsertResource(ctx, r); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	base, _, stop := seedAndServe(t, seed,
+		api.WithClusterLister(stubLister{
+			clusters: []string{"central", "edge"},
+		}),
+	)
+	defer stop()
+
+	tests := []struct {
+		name      string
+		clusters  string
+		namespace string
+		want      int
+	}{
+		{"central excludes edge namespace", "central", "test", 0},
+		{"edge includes test", "edge", "test", 1},
+		{"central default", "central", "default", 1},
+		{"edge default", "edge", "default", 1},
+		{"both default", "central,edge", "default", 2},
+		{"both test", "central,edge", "test", 1},
+		{"unfiltered", "central,edge", "", 3},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var view struct {
+				Nodes []struct {
+					ClusterID string `json:"clusterId"`
+					Namespace string `json:"namespace"`
+				} `json:"nodes"`
+			}
+
+			resp, _ := getJSON(t, base+
+				"/api/v1/federation/graph?level=resource"+
+				"&cluster="+tt.clusters+
+				"&namespace="+tt.namespace, &view)
+
+			if resp.StatusCode != http.StatusOK {
+				t.Fatalf("status = %d", resp.StatusCode)
+			}
+
+			if len(view.Nodes) != tt.want {
+				t.Fatalf("nodes = %d, want %d",
+					len(view.Nodes), tt.want)
+			}
+
+			for _, n := range view.Nodes {
+				if tt.namespace != "" &&
+					n.Namespace != tt.namespace {
+					t.Errorf("unexpected namespace: %q",
+						n.Namespace)
+				}
+			}
+		})
 	}
 }

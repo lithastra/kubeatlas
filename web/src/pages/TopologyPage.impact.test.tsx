@@ -10,6 +10,7 @@ import type { ImpactResponse } from '../api/impactTypes';
 import type { View } from '../api/types';
 import { AtlasThemeProvider } from '../theme';
 import { AtlasShell, useBlastRadius, useClusterSelection, useRightPanel } from '../shell';
+import { setNamespace } from '../store/filterSlice';
 import { store } from '../store';
 import i18n from '../i18n';
 import { impactFixture } from '../test/impactFixture';
@@ -21,6 +22,7 @@ jest.mock('../api/impactCapture', () => ({ ...jest.requireActual('../api/impactC
 jest.mock('../components/TopologyView', () => ({
   TopologyView: ({ view, impactResponse, onSelect }: { view?: View; impactResponse?: ImpactResponse; onSelect: (id: string) => void }) => <div>
     {view?.nodes.map((node) => <button key={node.id} onClick={() => onSelect(node.id)}>{node.id}</button>)}
+    <output data-testid="edge-count">{view?.edges.length}</output>
     <output data-testid="highlight-response">{impactResponse?.scope.clusterId || (impactResponse ? 'standalone' : 'none')}</output>
   </div>,
 }));
@@ -48,8 +50,8 @@ test('concrete resource selection uses the API and cluster changes clear the res
         { id: `${cluster ? `${cluster}:` : ''}demo/ConfigMap/settings`, type: 'resource', namespace: 'demo', kind: 'ConfigMap', name: 'settings' },
       ],
     };
-    if (parsed.pathname.includes('/resources/')) return { resource: { uid: 'fixture-uid', kind: 'ConfigMap', namespace: 'demo', name: 'settings' }, incoming: [], outgoing: [] };
-    return { keys: [], values: [], clusters: [] };
+    if (parsed.pathname.includes('/resources/')) return { resource: { clusterId: cluster, uid: 'fixture-uid', kind: 'ConfigMap', namespace: 'demo', name: 'settings' }, incoming: [], outgoing: [] };
+    return { keys: [], values: [], clusters: [], resourceDetails: true };
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<Provider store={store}><QueryClientProvider client={client}><I18nextProvider i18n={i18n}><AtlasThemeProvider><TopologyPage /><RightPanel /></AtlasThemeProvider></I18nextProvider></QueryClientProvider></Provider>);
@@ -147,5 +149,43 @@ test.each([true, false])('shell keeps analysis controls with the result and rest
     expect(screen.getByRole('button', {name: /Analyze impact/})).toBeVisible();
   } finally {
     view.unmount(); client.clear(); window.matchMedia = original;
+  }
+});
+
+
+test('ALL uses visible members and filters both endpoints of namespace edges', async () => {
+  const fetchMock = jest.mocked(fetchJSON);
+  fetchMock.mockReset();
+  fetchMock.mockImplementation(async (url) => {
+    if (url.includes('/federation/clusters')) return { mode: 'federated', clusters: ['edge', 'central'] };
+    if (url.includes('/federation/graph')) return {
+      level: 'resource',
+      nodes: [
+        { id: 'edge:/Namespace/test', kind: 'Namespace', name: 'test', clusterId: 'edge' },
+        { id: 'edge:test/Pod/api', namespace: 'test', clusterId: 'edge' },
+        { id: 'edge:test/ConfigMap/config', namespace: 'test', clusterId: 'edge' },
+        { id: 'central:default/Pod/api', namespace: 'default', clusterId: 'central' },
+      ],
+      edges: [
+        { from: 'edge:test/Pod/api', to: 'edge:test/ConfigMap/config' },
+        { from: 'central:default/Pod/api', to: 'edge:test/ConfigMap/config' },
+      ],
+    };
+    return { nodes: [], edges: [] };
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  store.dispatch(setNamespace('test'));
+  try {
+    render(<Provider store={store}><QueryClientProvider client={client}><I18nextProvider i18n={i18n}><AtlasThemeProvider><TopologyPage /></AtlasThemeProvider></I18nextProvider></QueryClientProvider></Provider>);
+    expect(await screen.findByText('central:default/Pod/api')).toBeVisible();
+    fireEvent.click(screen.getByRole('tab', { name: /namespace/i }));
+    expect(screen.queryByText('central:default/Pod/api')).not.toBeInTheDocument();
+    expect(screen.getByText('edge:test/Pod/api')).toBeVisible();
+    expect(screen.getByTestId('edge-count')).toHaveTextContent('1');
+    const requests = fetchMock.mock.calls.map(([url]) => new URL(url, 'http://localhost'));
+    expect(requests.some((url) => url.searchParams.get('cluster') === 'central,edge')).toBe(true);
+    expect(requests.some((url) => url.pathname === '/api/v1alpha1/graph')).toBe(false);
+  } finally {
+    store.dispatch(setNamespace(null));
   }
 });

@@ -30,6 +30,7 @@ export type EdgeType =
   | 'CALLS_AT_RUNTIME';
 
 export interface ViewNode {
+  clusterId?: string;
   id: string;
   type: 'aggregated' | 'resource';
   level?: Level;
@@ -68,6 +69,7 @@ export interface OwnerRef {
 }
 
 export interface Resource {
+  clusterId?: string;
   kind: string;
   name: string;
   namespace: string;

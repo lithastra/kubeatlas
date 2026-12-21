@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Box, Button, CircularProgress, FormControlLabel, Switch, Tooltip } from '@mui/material';
 import { useTranslation } from 'react-i18next';
 
-import { useFederationGraph } from '../api/federation';
+import { useFederationClusters, useFederationGraph } from '../api/federation';
 import { useGraph } from '../api/graph';
 import { useOtelOverlay } from '../api/otel';
 import { parseImpactTarget, useImpact } from '../api/impact';
@@ -37,6 +37,11 @@ export function TopologyPage() {
   const blast = useBlastRadius();
   const diff = useDiffMode();
   const cluster = useClusterSelection();
+  const inventory = useFederationClusters();
+  const available = inventory.data?.clusters ?? [];
+  const federated = Boolean(cluster.selected) || inventory.data?.mode === 'federated' || available.length > 0;
+  const members = cluster.selected ? [cluster.selected] : available;
+  const inScope = (id: string) => federated ? members.includes(id) : id === '';
   const [zoom, setZoom] = useState(1);
   const [edgePreset, setEdgePreset] = useState<EdgeFilterPreset>('all');
   const [overlayOn, setOverlayOn] = useState(false);
@@ -47,7 +52,7 @@ export function TopologyPage() {
   // A second tap/Enter on that same node must still reopen the detail.
   const [selectionRevision, setSelectionRevision] = useState(0);
   const target = useMemo(() => blast.active && blast.rootId ? parseImpactTarget(blast.rootId, blast.expectedUID) : null, [blast.active, blast.rootId, blast.expectedUID]);
-  const scopedTarget = target?.clusterId === (cluster.selected || '') && !diff.active ? target : null;
+  const scopedTarget = target && inScope(target.clusterId) && !diff.active ? target : null;
   const impact = useImpact(scopedTarget, blast.direction, blast.depth);
   const { isFetching: impactLoading, error: impactError, refetch: refreshImpact } = impact;
   const impactResponse = scopedTarget && !impact.isFetching && !impact.isError ? impact.data : undefined;
@@ -55,33 +60,27 @@ export function TopologyPage() {
   useEffect(() => () => exitImpact(), [exitImpact]);
   useEffect(() => { exitImpact(); setSelectedNodeID(null); setContent(null); }, [cluster.selected, exitImpact, setContent]);
 
-  // Fetch dispatch. Two paths share the same View shape so the rest
-  // of the page is unchanged:
-  //
-  //   - Federated path (`cluster.selected != null`):
-  //       useFederationGraph hits /api/v1/federation/graph?cluster=…
-  //       — every node carries a clusterId so the cytoscape
-  //       per-cluster border-tint rule lights up.
-  //   - Single-cluster path (`cluster.selected == null`):
-  //       useGraph hits /api/v1alpha1/graph at cluster or namespace
-  //       level (the v1.3.0 behaviour). Honours the label filter +
-  //       LevelTabs picker.
-  //
-  // Both hooks are always mounted; React Query disables the inactive
-  // one via its `enabled` flag (federation: enabled iff cluster set;
-  // useGraph: enabled iff scope is complete). Single-cluster installs
-  // never see the federated path because cluster.selected stays null
-  // (the picker has no member to pick).
-  const fedQuery = useFederationGraph({
-    clusters: cluster.selected ? [cluster.selected] : [],
-    level: 'resource',
-  });
+  // Share the complete member inventory with the picker. Older federation
+  // servers ignore namespace parameters, so scope the canvas locally.
+  const fedQuery = useFederationGraph({ clusters: members, level: 'resource' });
   const params =
     level === 'cluster'
       ? { level: 'cluster' as const, labels: labelFilter }
       : { level: 'namespace' as const, namespace: namespace ?? undefined, labels: labelFilter };
-  const localQuery = useGraph(params);
-  const { data, isLoading, isError, error } = cluster.selected ? fedQuery : localQuery;
+  const legacy = inventory.error?.status === 404;
+  const localQuery = useGraph(params, !federated && (inventory.isSuccess || legacy));
+  const query = federated ? fedQuery : localQuery;
+  const isLoading = inventory.isLoading || query.isLoading;
+  const error = legacy ? query.error : inventory.error ?? query.error;
+  const isError = Boolean(error);
+  const data = useMemo(() => {
+    const view = query.data;
+    if (!view || !federated || level !== 'namespace' || !namespace) return view;
+    const nodes = view.nodes.filter((node) => node.namespace === namespace);
+    const visible = new Set(nodes.map((node) => node.id));
+    const edges = view.edges.filter((edge) => visible.has(edge.from) && visible.has(edge.to));
+    return { ...view, nodes, edges };
+  }, [query.data, federated, level, namespace]);
 
   // F-204 OTel overlay. Namespace-scoped and single-cluster only — the
   // correlator infers workload→workload runtime edges within a
@@ -89,7 +88,7 @@ export function TopologyPage() {
   // The observed CALLS_AT_RUNTIME edges are layered onto the
   // declarative view for rendering (mergeOverlayEdges is non-
   // destructive; invariant 2.2 keeps them out of the graph proper).
-  const overlayActive = overlayOn && level === 'namespace' && Boolean(namespace) && !cluster.selected;
+  const overlayActive = overlayOn && level === 'namespace' && Boolean(namespace) && !federated;
   const overlayQuery = useOtelOverlay(namespace ?? '', overlayActive);
   const viewData = useMemo(() => {
     if (!data) return data;
@@ -121,7 +120,7 @@ export function TopologyPage() {
           onRefresh={() => { if (scopedTarget) void refreshImpact(); }}
         />,
       );
-    } else if (selectedNodeID && (parseImpactTarget(selectedNodeID)?.clusterId || '') === (cluster.selected || '')) {
+    } else if (selectedNodeID && data?.nodes.some((node) => node.id === selectedNodeID)) {
       setContent(<NodeDetailPanel nodeId={selectedNodeID} concrete={data?.nodes.find((n) => n.id === selectedNodeID)?.type === 'resource'} />);
     } else {
       setContent(null);
@@ -183,10 +182,10 @@ export function TopologyPage() {
         </Button>
         <Box id="topology-filters" sx={{ display: { xs: filtersOpen ? 'flex' : 'none', md: 'flex' }, gap: 2, alignItems: 'center', flexWrap: 'wrap', minWidth: 0 }}>
           <LevelTabs value={level} onChange={setLevel} disableWorkload disableResource />
-          {level === 'namespace' && <NamespacePicker />}
-          <LabelFilter value={labelFilter} onChange={setLabelFilter} />
+          {level === 'namespace' && (inventory.isSuccess || legacy) && <NamespacePicker members={federated ? members : undefined} />}
+          {!federated && <LabelFilter value={labelFilter} onChange={setLabelFilter} />}
           <EdgeTypeFilter value={edgePreset} onChange={setEdgePreset} />
-          {level === 'namespace' && namespace && (
+          {!federated && level === 'namespace' && namespace && (
             <Tooltip title={t('otel.overlay.hint')}>
               <FormControlLabel
                 sx={{ ml: 0 }}
@@ -205,7 +204,9 @@ export function TopologyPage() {
         </Box>
       </Panel>
 
-      {level === 'namespace' && !namespace ? (
+      {!isLoading && !isError && federated && !members.length ? (
+        <CenteredOverlay><Alert severity="info">No clusters available</Alert></CenteredOverlay>
+      ) : !isError && level === 'namespace' && !namespace ? (
         <CenteredOverlay>
           <Alert severity="info">{t('filter.namespace.all')}</Alert>
         </CenteredOverlay>

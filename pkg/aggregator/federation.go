@@ -87,6 +87,12 @@ type FederatedNode struct {
 // not materialise the whole store — each member contributes only its
 // own resources.
 func MergeClusters(ctx context.Context, store graph.GraphStore, clusterIDs []string) (*FederatedView, error) {
+	return MergeClustersInNamespace(ctx, store, clusterIDs, "")
+}
+
+// MergeClustersInNamespace restricts both endpoints to the returned resources.
+// An empty namespace includes cluster-scoped and namespaced resources.
+func MergeClustersInNamespace(ctx context.Context, store graph.GraphStore, clusterIDs []string, namespace string) (*FederatedView, error) {
 	if len(clusterIDs) == 0 {
 		return nil, fmt.Errorf("federation: no clusters selected")
 	}
@@ -103,13 +109,15 @@ func MergeClusters(ctx context.Context, store graph.GraphStore, clusterIDs []str
 	}
 	sort.Strings(sorted)
 
-	view := &FederatedView{Level: "resource", Clusters: sorted}
+	view := &FederatedView{Level: "resource", Clusters: sorted, Nodes: []FederatedNode{}}
+	visible := make(map[string]bool)
 	for _, cID := range sorted {
-		resources, err := store.ListResourcesInCluster(ctx, cID, graph.Filter{})
+		resources, err := store.ListResourcesInCluster(ctx, cID, graph.Filter{Namespace: namespace})
 		if err != nil {
 			return nil, fmt.Errorf("federation: list cluster %q: %w", cID, err)
 		}
 		for _, r := range resources {
+			visible[r.ID()] = true
 			view.Nodes = append(view.Nodes, FederatedNode{
 				ID:        r.ID(),
 				Type:      "resource",
@@ -125,7 +133,13 @@ func MergeClusters(ctx context.Context, store graph.GraphStore, clusterIDs []str
 	if err != nil {
 		return nil, fmt.Errorf("federation: edges: %w", err)
 	}
-	view.Edges = sortEdges(edges)
+	filtered := make([]graph.Edge, 0, len(edges))
+	for _, edge := range edges {
+		if visible[edge.From] && visible[edge.To] {
+			filtered = append(filtered, edge)
+		}
+	}
+	view.Edges = sortEdges(filtered)
 
 	// Deterministic node order so /federation/graph is cache-friendly.
 	sort.Slice(view.Nodes, func(i, j int) bool { return view.Nodes[i].ID < view.Nodes[j].ID })

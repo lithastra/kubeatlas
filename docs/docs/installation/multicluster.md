@@ -38,6 +38,19 @@ The federated surface is served under `/api/v1/federation/*`:
 | --- | --- |
 | `GET /api/v1/federation/clusters` | The attached member clusters. |
 | `GET /api/v1/federation/graph?cluster=a,b` | A merged (or per-cluster, `level=cluster`) view across the named clusters. |
+| `GET /api/v1/federation/graph?cluster=a,b&namespace=demo` | Resources in `demo` and edges with both endpoints in that namespace (resource level only). |
+| `GET /api/v1/federation/resources/demo/ConfigMap/settings?cluster=a` | Resource metadata and incoming and outgoing edges within one authorized member. Use `_` for a cluster-scoped resource's namespace. |
+
+In **Topology** and **Resources**, select a member to scope the namespace
+picker, or **ALL** to see the visible members together. In **Resources**,
+the Cluster column distinguishes same-named objects. Opening a row keeps
+`?cluster=` in the URL so reloading the detail page and running impact
+analysis target the same member.
+
+The clusters response advertises `resourceDetails: true` when the member
+resource endpoint is available. With older servers the UI uses the selected
+member's federation graph for identity and edges. That graph does not
+provide labels, annotations or a UID for pinning impact analysis.
 
 ## Impact API inventory (v1.7) {/* #impact-api-inventory-v17-development */}
 

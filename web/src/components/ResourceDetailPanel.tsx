@@ -31,6 +31,7 @@ export function ResourceDetailPanel({ resource, incoming, outgoing, mermaidText 
           {tg(`kind.${resource.kind}`, { defaultValue: resource.kind })}/{resource.name}
         </Typography>
         <Typography variant="body2" color="text.secondary">
+          {resource.clusterId && resource.clusterId + ' / '}
           {resource.namespace || '(cluster-scoped)'}
         </Typography>
         <Stack direction="row" spacing={1} sx={{ mt: 1, flexWrap: 'wrap' }}>
@@ -67,16 +68,15 @@ export function ResourceDetailPanel({ resource, incoming, outgoing, mermaidText 
           declared ingress/egress peers. Only for NetworkPolicy
           resources; the edge tables above already surface SELECTS_NP
           edges on the Pod side ("which NP applies to me"). */}
-      {resource.kind === 'NetworkPolicy' && (
+      {!resource.clusterId && resource.kind === 'NetworkPolicy' && (
         <>
           <Divider />
           <NetworkPolicyView namespace={resource.namespace} name={resource.name} />
         </>
       )}
 
-      <Divider />
-
-      <Box>
+      {!resource.clusterId && <Box>
+        <Divider />
         <Typography variant="h6" sx={{ mb: 1 }}>Neighborhood</Typography>
         {mermaidText ? (
           <NeighborView mermaidText={mermaidText} />
@@ -85,7 +85,7 @@ export function ResourceDetailPanel({ resource, incoming, outgoing, mermaidText 
             Neighbourhood is too dense to render as a flowchart. Switch to the topology view to explore it.
           </Alert>
         )}
-      </Box>
+      </Box>}
     </Stack>
   );
 }

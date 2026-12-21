@@ -1,13 +1,14 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { Provider as ReduxProvider } from 'react-redux';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { I18nextProvider } from 'react-i18next';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { configureStore } from '@reduxjs/toolkit';
 
 import { ResourceTable } from './ResourceTable';
 import { filterSlice } from '../store/filterSlice';
 import i18n from '../i18n';
+import * as federationAPI from '../api/federation';
 import * as graphAPI from '../api/graph';
 import type { View } from '../api/types';
 
@@ -104,4 +105,28 @@ describe('ResourceTable', () => {
     renderWithProviders(<ResourceTable />, 'demo');
     expect(screen.getByText('boom')).toBeInTheDocument();
   });
+});
+
+function Location() {
+  const location = useLocation();
+  return <output>{location.pathname + location.search}</output>;
+}
+
+test('same-name resources link to their own member, including from ALL', async () => {
+  const members = ['region-a', 'region-b'];
+  const graph = jest.spyOn(federationAPI, 'useFederationGraph').mockReturnValue({
+    data: {
+      nodes: members.map((clusterId) => ({
+        id: clusterId + ':tools/ConfigMap/config', clusterId, namespace: 'tools', kind: 'ConfigMap', name: 'config',
+      })), edges: [],
+    },
+    isLoading: false, isError: false,
+  } as unknown as ReturnType<typeof federationAPI.useFederationGraph>);
+  try {
+    renderWithProviders(<><ResourceTable members={members} /><Location /></>, 'tools');
+    fireEvent.click(await screen.findByText('region-b'));
+    expect(screen.getByText('/resources/tools/ConfigMap/config?cluster=region-b')).toBeInTheDocument();
+  } finally {
+    graph.mockRestore();
+  }
 });
