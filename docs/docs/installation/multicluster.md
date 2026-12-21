@@ -78,6 +78,13 @@ grant permissions or read Secret objects. A denied or unavailable endpoint
 retains explicit discovery/list/watch coverage gaps; it is not a safe-change
 or operator-absence assertion.
 
+The Helm chart's `rbac.customReadAPIGroups` setting applies to the
+ClusterRole created by that Helm release. It does not modify permissions
+on remote member clusters. Grant the required read-only permissions to
+each member's collection identity independently. See the
+[Helm installation guide](./helm.md) for configuration and security
+considerations.
+
 Removing a member or shutting down cancels all of its collectors and waits for
 in-flight dynamic callbacks before the name can be reattached. Other members
 continue independently.

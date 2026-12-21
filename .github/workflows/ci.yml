@@ -236,6 +236,8 @@ jobs:
         run: helm plugin install https://github.com/helm-unittest/helm-unittest --version v0.5.2
       - name: helm lint
         run: helm lint helm/kubeatlas
+      - name: Verify custom read API group validation
+        run: bash test/verify/custom-read-api-groups.sh
       - name: Verify the v1.6 platform baseline
         run: bash test/verify/platform-baseline.sh
       - name: Verify the v1.6 operability contract
