@@ -15,14 +15,15 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 )
 
-func TestCRDOwnershipWithoutRego(t *testing.T) {
-	ctx := context.Background()
-	store := memory.New()
-
-	tracker := operations.NewCoverageTracker(time.Minute)
+func newOwnershipCoverage(
+	t *testing.T,
+	tracker *operations.CoverageTracker,
+	cluster string,
+) *operations.CoverageSession {
+	t.Helper()
 
 	source, err := tracker.BeginSource(
-		"",
+		cluster,
 		operations.CoverageSourceCRD,
 		time.Now(),
 	)
@@ -37,6 +38,17 @@ func TestCRDOwnershipWithoutRego(t *testing.T) {
 
 	token.InitialDeliveryComplete(coverageFooGVR)
 	token.WatchStarted(coverageFooGVR)
+
+	return token
+}
+
+func TestCRDOwnershipWithoutRego(t *testing.T) {
+	ctx := context.Background()
+	store := memory.New()
+
+	tracker := operations.NewCoverageTracker(time.Minute)
+
+	token := newOwnershipCoverage(t, tracker, "")
 
 	owner := graph.Resource{
 		Kind:            "ConfigMap",
@@ -111,22 +123,7 @@ func TestCRDOwnershipWithRego(t *testing.T) {
 	store := memory.New()
 
 	tracker := operations.NewCoverageTracker(time.Minute)
-	source, err := tracker.BeginSource(
-		"",
-		operations.CoverageSourceCRD,
-		time.Now(),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	token, err := source.BeginType(coverageFooGVR, time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	token.InitialDeliveryComplete(coverageFooGVR)
-	token.WatchStarted(coverageFooGVR)
+	token := newOwnershipCoverage(t, tracker, "")
 
 	_, obj := coverageObjects(t)
 
@@ -178,22 +175,7 @@ func TestCRDOwnershipLifecycle(t *testing.T) {
 	store := memory.New()
 
 	tracker := operations.NewCoverageTracker(time.Minute)
-	source, err := tracker.BeginSource(
-		"",
-		operations.CoverageSourceCRD,
-		time.Now(),
-	)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	token, err := source.BeginType(coverageFooGVR, time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	token.InitialDeliveryComplete(coverageFooGVR)
-	token.WatchStarted(coverageFooGVR)
+	token := newOwnershipCoverage(t, tracker, "")
 
 	parentA := metav1.OwnerReference{
 		APIVersion: "v1",
@@ -314,22 +296,7 @@ func TestCRDOwnershipMultiClusterIsolation(t *testing.T) {
 	newMember := func(cluster string) func(string, string) {
 		t.Helper()
 
-		source, err := tracker.BeginSource(
-			cluster,
-			operations.CoverageSourceCRD,
-			time.Now(),
-		)
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		token, err := source.BeginType(coverageFooGVR, time.Now())
-		if err != nil {
-			t.Fatal(err)
-		}
-
-		token.InitialDeliveryComplete(coverageFooGVR)
-		token.WatchStarted(coverageFooGVR)
+		token := newOwnershipCoverage(t, tracker, cluster)
 
 		d := New(nil, store, WithClusterID(cluster))
 
@@ -490,25 +457,7 @@ func TestCRDOwnershipPreservesRegoEdges(t *testing.T) {
 			store := memory.New()
 
 			tracker := operations.NewCoverageTracker(time.Minute)
-			source, err := tracker.BeginSource(
-				"",
-				operations.CoverageSourceCRD,
-				time.Now(),
-			)
-			if err != nil {
-				t.Fatal(err)
-			}
-
-			token, err := source.BeginType(
-				coverageFooGVR,
-				time.Now(),
-			)
-			if err != nil {
-				t.Fatal(err)
-			}
-
-			token.InitialDeliveryComplete(coverageFooGVR)
-			token.WatchStarted(coverageFooGVR)
+			token := newOwnershipCoverage(t, tracker, "")
 
 			rules := coverageRegoFunc(
 				func(_ context.Context, r graph.Resource) ([]graph.Edge, error) {
