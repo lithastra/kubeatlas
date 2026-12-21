@@ -16,6 +16,8 @@ import (
 // GET /api/v1/federation/clusters (P3-T22). Empty Clusters with
 // Mode="single" tells the UI to hide the cluster switcher entirely.
 type federationClustersResponse struct {
+	ResourceDetails bool `json:"resourceDetails,omitempty"`
+
 	// Mode is "federated" when a multicluster.Manager is wired,
 	// even when no clusters are attached, "single" otherwise. The UI uses
 	// this to decide whether to render the cluster switcher.
@@ -47,6 +49,7 @@ func (s *Server) handleFederationClusters(w http.ResponseWriter, r *http.Request
 		// Configuration, not attachment count, decides whether unlabelled
 		// standalone reads are safe. An empty federation still requires a member.
 		resp.Mode = "federated"
+		resp.ResourceDetails = true
 		resp.Clusters = clusters
 		if resp.Clusters == nil {
 			resp.Clusters = []string{}
@@ -165,7 +168,7 @@ func (s *Server) handleFederationGraph(w http.ResponseWriter, r *http.Request) {
 	var err error
 	switch level {
 	case "resource":
-		view, err = aggregator.MergeClusters(r.Context(), s.store, clusters)
+		view, err = aggregator.MergeClustersInNamespace(r.Context(), s.store, clusters, r.URL.Query().Get("namespace"))
 	case "cluster":
 		view, err = aggregator.MergeClustersAtClusterLevel(r.Context(), s.store, clusters)
 	default:

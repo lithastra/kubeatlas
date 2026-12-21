@@ -387,9 +387,25 @@ func (s *Server) Routes() []RouteInfo {
 			QueryParams: []ParamSpec{
 				{Name: "cluster", Required: true, Description: "Comma-separated or repeated cluster names; every name must be attached.", Type: "string"},
 				{Name: "level", Description: "View zoom; defaults to 'resource'. 'cluster' returns one summary Node per attached cluster.", Type: "string", Enum: []string{"resource", "cluster"}},
+				{Name: "namespace", Type: "string", Description: "Exact namespace for resource-level nodes and both edge endpoints. Omit for all namespaces."},
 			},
 			Response: ResponseSpec{Description: "Federated graph view", SchemaRef: "FederatedView"},
 			handler:  s.handleFederationGraph,
+		},
+		{
+			Method: "GET", Pattern: federationResourcePath,
+			Summary:     "Single-member resource detail with edges",
+			Description: "Returns the resource with clusterId and incoming and outgoing arrays containing only edges with both endpoints in the selected member. Edge IDs retain the cluster prefix. No graph-analysis enrichment.",
+			PathParams: []ParamSpec{
+				{Name: "namespace", Required: true, Description: "Namespace (use '_' for cluster-scoped)", Type: "string"},
+				{Name: "kind", Required: true, Description: "Resource Kind", Type: "string"},
+				{Name: "name", Required: true, Description: "Resource name", Type: "string"},
+			},
+			QueryParams: []ParamSpec{
+				{Name: "cluster", Required: true, Description: "Exactly one authorized, attached member. Repeated and comma-separated values are invalid.", Type: "string"},
+			},
+			Response: ResponseSpec{Description: "Member resource detail", SchemaRef: "ResourceDetailResponse"},
+			handler:  s.handleFederationResource,
 		},
 
 		// F-204 OpenTelemetry runtime overlay (P5-T6). v1-only — the

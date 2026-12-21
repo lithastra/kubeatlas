@@ -111,7 +111,7 @@ func openAPIOperationFor(r RouteInfo, version string) map[string]any {
 		r.Description += " Selected-cluster reads are metadata-only and bounded to 1000 rows, 2 MiB and five seconds; overflow returns 413 rather than a partial diff/list. Empty standalone scope selects only unlabelled rows, whose legacy provenance is unknown. Recording/retention completeness and recovery are not implied."
 	}
 	op := openAPIOperation(r)
-	if version == APIVersionV1 && r.Response.SchemaRef == "ResourceDetailResponse" {
+	if version == APIVersionV1 && r.Pattern == "/api/v1alpha1/resources/{namespace}/{kind}/{name}" {
 		// Override the success-content $ref to point at the v1
 		// shape so the spec advertises the GA-only fields.
 		if responses, ok := op["responses"].(map[string]any); ok {
@@ -226,6 +226,14 @@ func openAPIResponses(r RouteInfo) map[string]any {
 			}}
 		}
 	}
+	if r.Pattern == federationResourcePath {
+		resps["400"] = errorRef("Invalid resource path, invalid cluster selector or unattached member")
+		resps["401"] = errorRef("Bearer token required")
+		resps["403"] = errorRef("Cluster access denied")
+		resps["404"] = errorRef("Resource not found (code: not_found)")
+		resps["500"] = errorRef("Store read failed")
+		resps["503"] = errorRef("Federation is not enabled")
+	}
 	// /readyz can return 503 when the informer is still syncing.
 	if r.Pattern == "/readyz" {
 		resps["503"] = map[string]any{
@@ -277,6 +285,13 @@ func openAPIComponentsFor(version string) map[string]any {
 		schemas, ok := c["schemas"].(map[string]any)
 		if !ok {
 			return c
+		}
+		if resource, ok := schemas["Resource"].(map[string]any); ok {
+			if props, ok := resource["properties"].(map[string]any); ok {
+				props["clusterId"] = map[string]any{
+					"type": "string", "description": "Member ID; always present for federation resource detail.",
+				}
+			}
 		}
 		schemas["ImpactResponse"] = impactResponseSchema()
 		schemas["SnapshotTriggerResponseV1"] = map[string]any{
@@ -438,8 +453,9 @@ func openAPIComponentsFor(version string) map[string]any {
 			"type":        "object",
 			"description": "Body of /api/v1/federation/clusters. mode='single' means multicluster is disabled on this server; mode='federated' returns the attached member-cluster names.",
 			"properties": map[string]any{
-				"mode":     map[string]any{"type": "string", "enum": []any{"single", "federated"}},
-				"clusters": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+				"mode":            map[string]any{"type": "string", "enum": []any{"single", "federated"}},
+				"resourceDetails": map[string]any{"type": "boolean", "description": "Supports member-scoped federation resource details."},
+				"clusters":        map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 			},
 			"required": []any{"mode", "clusters"},
 		}
