@@ -83,8 +83,35 @@ graph so future graph-pattern queries can use the latter. CRD discovery is
 dynamic — `pkg/crd` walks the cluster's CRD list and attempts to register
 per-CRD informers. The Kubernetes API server delivers objects only when the
 KubeAtlas ServiceAccount has an explicit read-only grant for the CR's API
-group; otherwise that informer remains unauthorised. Events that are delivered
-flow through the Rego rule pack engine in `pkg/extractor/rego`.
+group; otherwise that informer remains unauthorised. For each delivered
+custom resource,
+`pkg/crd` extracts Kubernetes ownership relationships and evaluates
+optional Rego rule packs in `pkg/extractor/rego`.
+
+### Custom resource ownership
+
+KubeAtlas derives `OWNS` edges from `metadata.ownerReferences` on
+discovered custom resources, even when no Rego rule pack is loaded.
+
+Edges follow the existing child-to-owner direction. For example, a
+custom resource with an owner reference to a ConfigMap produces an
+`OWNS` edge from the custom resource to that ConfigMap.
+
+On subsequent observations, the collector reconciles metadata-derived
+ownership edges. It adds new owners and removes stale ownership edges
+that it manages. Independently derived Rego relationships are preserved.
+
+Incomplete extraction or failed edge upserts prevent stale ownership
+pruning. A subsequent successful observation can retry reconciliation,
+including when the resource version is unchanged.
+
+For a namespaced custom resource, the collector checks the graph store
+for a cluster-scoped owner with the referenced kind, name and UID in the
+same member. Without a verified match it uses the child's namespace.
+If the owner arrives later, the next child observation can correct the
+edge even when the child version is unchanged. This lookup makes no
+Kubernetes API requests. Ownership edges describe observed references
+and do not establish deletion safety.
 
 ### Data acquisition (`pkg/discovery`)
 

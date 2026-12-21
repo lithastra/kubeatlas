@@ -444,11 +444,9 @@ func (d *Discovery) stopLocked(name string) {
 		"gvr", e.identity.gvr.String(), "kind", e.identity.kind)
 }
 
-// handleUpsert converts the K8s object into a graph.Resource, runs
-// it through the optional Rego evaluator, and persists the resource
-// + any derived edges. Mirrors pkg/discovery.InformerManager's
-// handleUpsert; we duplicate intentionally because the two pipelines
-// have different add-on hooks (built-in extractors vs Rego only).
+// handleUpsert converts a Kubernetes custom resource into a graph.Resource,
+// derives ownership edges and optional Rego relationships, and persists
+// the resource and its edges.
 func (d *Discovery) handleUpsert(ctx context.Context, gvr schema.GroupVersionResource, kind string, obj any, coverage *operations.CoverageSession) {
 	d.handleUpsertEvent(ctx, gvr, kind, obj, coverage, graph.EventTypeAdd)
 }
@@ -496,38 +494,7 @@ func (d *Discovery) handleUpsertEvent(ctx context.Context, gvr schema.GroupVersi
 	if !graph.ValidResourceVersion(r) {
 		coverage.RecordGap(gvr, operations.CoverageProcessingFailed, time.Now())
 	}
-	if d.rego == nil {
-		return
-	}
-	edges, err := d.rego.EvaluateForResource(ctx, r)
-	if ctx.Err() != nil {
-		return
-	}
-	if err != nil {
-		coverage.RecordGap(gvr, operations.CoverageExtractionFailed, time.Now())
-		d.logger.Warn("rego eval failed; retaining usable completed module edges",
-			"id", r.ID(), "err", err)
-	}
-	// An active extraction failure does not bypass the whole-batch scope guard.
-	edges, scopeErr := discovery.ScopeCollectorEdges(edges, d.clusterID)
-	if scopeErr != nil {
-		coverage.RecordGap(gvr, operations.CoverageExtractionFailed, time.Now())
-		d.logger.Warn("rego edge scope rejected", "id", r.ID(), "err", scopeErr)
-		return
-	}
-	for _, e := range edges {
-		if ctx.Err() != nil {
-			return
-		}
-		if err := d.store.UpsertEdge(ctx, e); err != nil {
-			if ctx.Err() != nil {
-				return
-			}
-			coverage.RecordGap(gvr, operations.CoveragePersistenceFailed, time.Now())
-			d.logger.Warn("upsert rego edge failed",
-				"from", e.From, "to", e.To, "type", e.Type, "err", err)
-		}
-	}
+	d.reconcileCRDEdges(ctx, gvr, r, coverage)
 }
 
 // handleDelete drops the resource (and incident edges, via store
