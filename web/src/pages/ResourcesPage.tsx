@@ -4,7 +4,8 @@ import { useTranslation } from 'react-i18next';
 import { NamespacePicker } from '../components/NamespacePicker';
 import { ResourceTable } from '../components/ResourceTable';
 import { Icon } from '../design';
-import { useSearchOverlay } from '../shell';
+import { useFederationClusters } from '../api/federation';
+import { useClusterSelection, useSearchOverlay } from '../shell';
 
 // ResourcesPage: namespace dropdown on top, table below.
 // Selecting a namespace fires the namespace-level aggregation;
@@ -17,6 +18,14 @@ import { useSearchOverlay } from '../shell';
 export function ResourcesPage() {
   const { t } = useTranslation('translation');
   const search = useSearchOverlay();
+  const { selected } = useClusterSelection();
+  const inventory = useFederationClusters();
+  const available = inventory.data?.clusters ?? [];
+  const federated = inventory.data?.mode === 'federated' || available.length > 0;
+  const members = selected ? [selected] : federated ? available : undefined;
+  if (inventory.isLoading) return <Typography>Loading clusters…</Typography>;
+  if (inventory.isError && inventory.error.status !== 404) return <Typography role="alert">{inventory.error.message}</Typography>;
+  if (members?.length === 0) return <Typography>No clusters available</Typography>;
   return (
     <Box sx={{ padding: 'var(--atlas-space-8)', width: '100%', overflow: 'auto' }}>
       <Stack spacing={2}>
@@ -73,8 +82,8 @@ export function ResourcesPage() {
             </Box>
           </Box>
         </Stack>
-        <NamespacePicker />
-        <ResourceTable />
+        <NamespacePicker members={members} />
+        <ResourceTable members={members} />
       </Stack>
     </Box>
   );

@@ -29,9 +29,9 @@ export function NodeDetailPanel({ nodeId, concrete = false }: NodeDetailPanelPro
   const blast = useBlastRadius();
   const { data, isLoading, isError } = useResource({
     namespace: parsed.namespace ?? null,
-    // Never strip a federation prefix and fetch a different standalone object.
-    kind: concrete && !parsed.clusterId ? parsed.kind ?? null : null,
-    name: concrete && !parsed.clusterId ? parsed.name ?? null : null,
+    clusterId: parsed.clusterId,
+    kind: concrete ? parsed.kind ?? null : null,
+    name: concrete ? parsed.name ?? null : null,
   });
 
   return (
@@ -80,7 +80,7 @@ export function NodeDetailPanel({ nodeId, concrete = false }: NodeDetailPanelPro
             >
               Incoming · {data.incoming?.length ?? 0}
             </Typography>
-            <EdgeList edges={data.incoming ?? []} />
+            <EdgeList incoming edges={data.incoming ?? []} />
           </Panel>
           <Panel variant="card" padding={3} ariaLabel="Outgoing edges">
             <Typography
@@ -108,6 +108,7 @@ function Header({ parsed }: { parsed: ParsedNodeID }) {
           color: 'var(--atlas-text-3)',
         }}
       >
+        {parsed.clusterId && parsed.clusterId + ' / '}
         {parsed.namespace ? `${parsed.namespace} / ` : ''}
         {parsed.kind}
       </Typography>
@@ -132,7 +133,7 @@ interface EdgeRow {
   type?: string;
 }
 
-function EdgeList({ edges }: { edges: EdgeRow[] }) {
+function EdgeList({ edges, incoming = false }: { edges: EdgeRow[]; incoming?: boolean }) {
   if (edges.length === 0) {
     return (
       <Typography
@@ -158,7 +159,7 @@ function EdgeList({ edges }: { edges: EdgeRow[] }) {
           <Box component="span" sx={{ color: 'var(--atlas-text-1)' }}>
             {e.type}
           </Box>{' '}
-          → {e.to ?? e.from}
+          {incoming ? '← ' + e.from : '→ ' + e.to}
         </Box>
       ))}
       {edges.length > 30 && (

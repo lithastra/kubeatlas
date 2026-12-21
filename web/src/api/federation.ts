@@ -6,13 +6,14 @@
  * returns `{ clusters: [] }` (200 OK) — the UI treats that as
  * single-cluster mode and renders the strip with one "local" item.
  * ============================================================ */
-import { useQuery, type UseQueryResult } from '@tanstack/react-query';
+import { useQuery, type QueryClient, type UseQueryResult } from '@tanstack/react-query';
 
 import { ApiError, fetchJSON } from './client';
-import type { View, ViewEdge, ViewNode } from './types';
+import type { Edge, ResourceDetailResponse, View, ViewEdge, ViewNode } from './types';
 
 export interface FederationClustersResponse {
   mode?: 'single' | 'federated';
+  resourceDetails?: boolean;
   clusters: string[];
 }
 
@@ -78,16 +79,7 @@ export function useFederationGraph(p: FederationGraphParams): UseQueryResult<Vie
   return useQuery<View, ApiError>({
     queryKey: ['federation-graph', clusters, level],
     enabled,
-    queryFn: async ({ signal }) => {
-      const qs = new URLSearchParams();
-      qs.set('cluster', clusters.join(','));
-      qs.set('level', level);
-      const raw = await fetchJSON<FederationView>(
-        `${apiBase}/federation/graph?${qs.toString()}`,
-        { signal },
-      );
-      return federationViewToView(raw);
-    },
+    queryFn: ({ signal }) => fetchFederationGraph(clusters, level, signal),
     retry: (count, err) => {
       if (!(err instanceof ApiError)) return count < 2;
       if (err.status === 503 || err.status === 400) return false;
@@ -96,12 +88,23 @@ export function useFederationGraph(p: FederationGraphParams): UseQueryResult<Vie
   });
 }
 
+async function fetchFederationGraph(clusters: string[], level: FederationLevel, signal: AbortSignal) {
+  const qs = new URLSearchParams();
+  qs.set('cluster', clusters.join(','));
+  qs.set('level', level);
+  const raw = await fetchJSON<FederationView>(
+    `${apiBase}/federation/graph?${qs.toString()}`,
+    { signal },
+  );
+  return federationViewToView(raw);
+}
+
 // federationViewToView projects the federation response onto the
 // View shape the cytoscape adapter already speaks. The clusterId on
 // each node is preserved as a data attribute so the stylesheet's
 // `node[clusterId = "..."]` rule can pick it up.
 function federationViewToView(raw: FederationView): View {
-  const nodes: ViewNode[] = raw.nodes.map((n) => {
+  const nodes: ViewNode[] = (raw.nodes ?? []).map((n) => {
     if (n.type === 'cluster') {
       return {
         id: n.id,
@@ -114,11 +117,8 @@ function federationViewToView(raw: FederationView): View {
         children_summary: n.kindSummary,
         edge_count_in: 0,
         edge_count_out: 0,
-        // Non-standard but harmless: ViewNode is open via index sig
-        // in spirit; cytoscape passes anything past the typed fields
-        // straight through into n.data().
         clusterId: n.clusterId,
-      } as ViewNode & { clusterId: string };
+      };
     }
     return {
       id: n.id,
@@ -130,11 +130,46 @@ function federationViewToView(raw: FederationView): View {
       edge_count_in: 0,
       edge_count_out: 0,
       clusterId: n.clusterId,
-    } as ViewNode & { clusterId: string };
+    };
   });
   return {
     level: raw.level === 'cluster' ? 'cluster' : 'resource',
     nodes,
-    edges: raw.edges,
+    edges: raw.edges ?? [],
+  };
+}
+
+export async function fetchMemberResource(
+  client: QueryClient, clusterId: string, namespace: string, kind: string, name: string, signal: AbortSignal,
+): Promise<ResourceDetailResponse> {
+  const inventory = client.getQueryData<FederationClustersResponse>(['federation-clusters']);
+  if (inventory?.resourceDetails) {
+    const path = [namespace || '_', kind, name].map(encodeURIComponent).join('/');
+    const query = new URLSearchParams({ cluster: clusterId });
+    const detail = await fetchJSON<ResourceDetailResponse>(
+      apiBase + '/federation/resources/' + path + '?' + query, { signal },
+    );
+    const r = detail.resource;
+    if (r.clusterId !== clusterId || (r.namespace ?? '') !== namespace || r.kind !== kind || r.name !== name) {
+      throw new Error('Resource response does not match the selected member and resource.');
+    }
+    return detail;
+  }
+  // Before member detail support, only the authorized graph carries member IDs.
+  // Reuse the picker query, never an unqualified resource with the same name.
+  const id = clusterId + ':' + [namespace, kind, name].join('/');
+  const view = await client.fetchQuery({
+    queryKey: ['federation-graph', [clusterId], 'resource'],
+    queryFn: ({ signal }) => fetchFederationGraph([clusterId], 'resource', signal),
+  });
+  const node = view.nodes.find((n) => n.id === id && n.clusterId === clusterId);
+  if (!node) throw new ApiError(404, 'not_found', 'resource not found: ' + id);
+  const edges = view.edges.filter((e): e is Edge & ViewEdge =>
+    Boolean(e.type) && e.from.startsWith(clusterId + ':') && e.to.startsWith(clusterId + ':'),
+  );
+  return {
+    resource: { clusterId, namespace, kind, name },
+    incoming: edges.filter((e) => e.to === id),
+    outgoing: edges.filter((e) => e.from === id),
   };
 }

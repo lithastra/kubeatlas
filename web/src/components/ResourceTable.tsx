@@ -4,6 +4,7 @@ import { DataGrid, type GridColDef, type GridRowParams } from '@mui/x-data-grid'
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 
+import { useFederationGraph } from '../api/federation';
 import { useNamespaceGraph } from '../api/graph';
 import { useAppSelector } from '../store';
 
@@ -11,15 +12,18 @@ import { useAppSelector } from '../store';
 // DataGrid: one row per node (workloads as aggregated, configs / SAs
 // / PVCs as raw resources). Row click navigates to the resource
 // detail page.
-export function ResourceTable() {
+export function ResourceTable({ members }: { members?: string[] }) {
   const { t } = useTranslation('translation');
   const navigate = useNavigate();
   const namespace = useAppSelector((s) => s.filter.namespace);
-  const { data, isLoading, isError, error } = useNamespaceGraph(namespace);
+  const local = useNamespaceGraph(members ? null : namespace);
+  const federation = useFederationGraph({ clusters: namespace && members ? members : [] });
+  const { data, isLoading, isError, error } = members ? federation : local;
 
   const rows = useMemo(() => {
     if (!data) return [];
-    return data.nodes.map((n) => ({
+    return data.nodes.filter((n) => !members || (n.namespace === namespace && n.clusterId && members.includes(n.clusterId))).map((n) => ({
+      clusterId: n.clusterId,
       id: n.id,
       kind: n.kind ?? '',
       namespace: n.namespace ?? '',
@@ -32,20 +36,21 @@ export function ResourceTable() {
       // endpoint surfaces it (it already does via Resource.Raw).
       age: '—',
     }));
-  }, [data]);
+  }, [data, members, namespace]);
 
   // Columns declare only minWidths; DataGrid's autosizeOnMount
   // measures cell content and resizes each column to fit, so a
   // CRD with a long PascalCase kind name doesn't ellipse.
   const columns: GridColDef[] = useMemo(
     () => [
+      ...(members ? [{ field: 'clusterId', headerName: 'Cluster', minWidth: 120 }] : []),
       { field: 'kind', headerName: t('list.column.kind'), minWidth: 140 },
       { field: 'name', headerName: t('list.column.name'), flex: 1, minWidth: 200 },
       { field: 'namespace', headerName: t('list.column.namespace'), minWidth: 120 },
       { field: 'age', headerName: t('list.column.age'), minWidth: 80 },
       { field: 'status', headerName: t('list.column.status'), minWidth: 100 },
     ],
-    [t]
+    [t, members]
   );
 
   if (!namespace) {
@@ -91,9 +96,10 @@ export function ResourceTable() {
         }}
         pageSizeOptions={[25, 50, 100]}
         onRowClick={(params: GridRowParams) => {
-          const row = params.row as { kind: string; namespace: string; name: string };
-          const ns = row.namespace || '_';
-          navigate(`/resources/${ns}/${row.kind}/${row.name}`);
+          const row = params.row as { clusterId?: string; kind: string; namespace: string; name: string };
+          const path = [row.namespace || '_', row.kind, row.name].map(encodeURIComponent).join('/');
+          const query = row.clusterId ? '?' + new URLSearchParams({ cluster: row.clusterId }) : '';
+          navigate('/resources/' + path + query);
         }}
         sx={{ cursor: 'pointer' }}
       />

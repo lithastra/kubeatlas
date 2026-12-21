@@ -15,6 +15,7 @@
  * ============================================================ */
 import { Box, Stack, Tooltip, Typography } from '@mui/material';
 
+import { useMatch, useNavigate } from 'react-router-dom';
 import { useFederationClusters } from '../api/federation';
 import { Icon } from '../design';
 import { clusterColour } from '../lib/clusterColour';
@@ -31,8 +32,14 @@ function clusterInitials(id: string): string {
 export function LeftClusterStrip() {
   const { selected, setSelected } = useClusterSelection();
   const { data, isLoading } = useFederationClusters();
+  const detail = useMatch('/resources/:namespace/:kind/:name');
+  const navigate = useNavigate();
+  const focus = (next: string | null) => {
+    setSelected(next);
+    if (detail) navigate(next ? { search: '?' + new URLSearchParams({ cluster: next }) } : '/resources');
+  };
   const clusters = data?.clusters ?? [];
-  const items = clusters.length > 0 ? clusters : ['local'];
+  const items = data?.mode === 'single' ? ['local'] : clusters;
 
   return (
     <Box
@@ -54,7 +61,7 @@ export function LeftClusterStrip() {
         <Box
           component="button"
           type="button"
-          onClick={() => setSelected(null)}
+          onClick={() => focus(null)}
           aria-pressed={selected === null}
           aria-label="All clusters"
           sx={{
@@ -114,7 +121,8 @@ export function LeftClusterStrip() {
             key={id}
             id={id}
             active={selected === id}
-            onClick={() => setSelected(selected === id ? null : id)}
+            disabled={data?.mode === 'single'}
+            onClick={() => focus(selected === id ? null : id)}
           />
         ))}
       </Stack>
@@ -125,16 +133,18 @@ export function LeftClusterStrip() {
 interface ClusterChipProps {
   id: string;
   active: boolean;
+  disabled?: boolean;
   onClick: () => void;
 }
 
-function ClusterChip({ id, active, onClick }: ClusterChipProps) {
+function ClusterChip({ id, active, disabled, onClick }: ClusterChipProps) {
   const color = clusterColour(id);
   return (
     <Tooltip title={id} placement="right">
       <Box
         component="button"
         type="button"
+        disabled={disabled}
         onClick={onClick}
         aria-pressed={active}
         aria-label={`Focus cluster ${id}`}

@@ -1,5 +1,6 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 
+import { fetchMemberResource } from './federation';
 import { fetchJSON } from './client';
 import type {
   Level,
@@ -38,8 +39,8 @@ function graphURL(p: GraphParams): string {
 
 // useGraph wraps GET /graph in React Query. Disabled when required
 // scope params are missing so the hook can be called unconditionally.
-export function useGraph(p: GraphParams) {
-  const enabled = isScopeComplete(p);
+export function useGraph(p: GraphParams, active = true) {
+  const enabled = active && isScopeComplete(p);
   return useQuery<View>({
     queryKey: ['graph', p],
     queryFn: ({ signal }) => fetchJSON<View>(graphURL(p), { signal }),
@@ -61,6 +62,7 @@ export function useNamespaceGraph(namespace: string | null) {
 
 // Params for GET /api/v1alpha1/resources/{ns}/{kind}/{name}.
 export interface ResourceParams {
+  clusterId?: string;
   namespace: string | null;
   kind: string | null;
   name: string | null;
@@ -75,10 +77,14 @@ function resourceURL(p: ResourceParams): string {
 // its incoming + outgoing edges). Fires only when kind + name are
 // both set so the hook can be called unconditionally from the page.
 export function useResource(p: ResourceParams) {
+  const client = useQueryClient();
   const enabled = Boolean(p.kind && p.name);
   return useQuery<ResourceDetailResponse>({
     queryKey: ['resource', p],
-    queryFn: ({ signal }) => fetchJSON<ResourceDetailResponse>(resourceURL(p), { signal }),
+    queryFn: ({ signal }) => p.clusterId
+      ? fetchMemberResource(client, p.clusterId, p.namespace ?? '', p.kind!, p.name!, signal)
+      : fetchJSON<ResourceDetailResponse>(resourceURL(p), { signal }),
+    retry: p.clusterId ? false : undefined,
     enabled,
   });
 }
