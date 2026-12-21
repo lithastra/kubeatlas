@@ -21,6 +21,7 @@ type ownershipFailureStore struct {
 	graph.GraphStore
 	failure   string
 	triggered bool
+	cancel    context.CancelFunc
 }
 
 func (s *ownershipFailureStore) ListEdges(
@@ -28,6 +29,11 @@ func (s *ownershipFailureStore) ListEdges(
 	id string,
 	dir graph.Direction,
 ) ([]graph.Edge, error) {
+	if s.failure == "cancel-list" {
+		s.triggered = true
+		s.cancel()
+		return nil, ctx.Err()
+	}
 	if s.failure == "list" {
 		s.triggered = true
 		return nil, errors.New("synthetic ownership list failure")
@@ -39,6 +45,11 @@ func (s *ownershipFailureStore) UpsertEdge(
 	ctx context.Context,
 	e graph.Edge,
 ) error {
+	if s.failure == "cancel-upsert" {
+		s.triggered = true
+		s.cancel()
+		return ctx.Err()
+	}
 	if s.failure == "upsert" {
 		s.triggered = true
 		return errors.New("synthetic ownership upsert failure")
@@ -51,6 +62,11 @@ func (s *ownershipFailureStore) DeleteEdge(
 	from, to string,
 	edgeType graph.EdgeType,
 ) error {
+	if s.failure == "cancel-delete" {
+		s.triggered = true
+		s.cancel()
+		return ctx.Err()
+	}
 	if s.failure == "delete" {
 		s.triggered = true
 		return errors.New("synthetic ownership delete failure")
@@ -65,6 +81,9 @@ func TestCRDOwnershipFailureRecovery(t *testing.T) {
 		"delete",
 		"rego",
 		"cancel",
+		"cancel-list",
+		"cancel-upsert",
+		"cancel-delete",
 	} {
 		t.Run(stage, func(t *testing.T) {
 			ctx := context.Background()
@@ -135,6 +154,7 @@ func TestCRDOwnershipFailureRecovery(t *testing.T) {
 
 			updateCtx, cancel := context.WithCancel(ctx)
 			defer cancel()
+			store.cancel = cancel
 
 			if stage == "rego" || stage == "cancel" {
 				rules := coverageRegoFunc(
@@ -162,8 +182,36 @@ func TestCRDOwnershipFailureRecovery(t *testing.T) {
 				t.Fatalf("%s failure was never exercised", stage)
 			}
 
+			if stage == "cancel" ||
+				stage == "cancel-list" ||
+				stage == "cancel-upsert" ||
+				stage == "cancel-delete" {
+				if !errors.Is(updateCtx.Err(), context.Canceled) {
+					t.Fatalf("%s: expected cancelled context", stage)
+				}
+
+				row := coverageRow(
+					memberCRDSource(t, tracker, ""),
+					coverageFooGVR,
+				)
+
+				if slices.Contains(
+					row.Reasons,
+					operations.CoveragePersistenceFailed,
+				) || slices.Contains(
+					row.Reasons,
+					operations.CoverageExtractionFailed,
+				) {
+					t.Fatalf(
+						"%s: cancellation recorded as a failure: %v",
+						stage, row.Reasons,
+					)
+				}
+			}
+
 			want := []string{parentA}
-			if stage == "delete" || stage == "rego" {
+			if stage == "delete" || stage == "rego" ||
+				stage == "cancel-delete" {
 				want = []string{parentA, parentB}
 			}
 

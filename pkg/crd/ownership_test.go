@@ -659,3 +659,95 @@ func TestCRDOwnershipMultipleOwners(t *testing.T) {
 		}
 	}
 }
+
+func TestCRDOwnershipReservedMarker(t *testing.T) {
+	ctx := context.Background()
+	store := memory.New()
+	tracker := operations.NewCoverageTracker(time.Minute)
+	token := newOwnershipCoverage(t, tracker, "")
+
+	const (
+		marker   = "kubeatlas.io/owner-reference"
+		childID  = "default/Foo/demo"
+		targetID = "default/ConfigMap/rego-parent"
+	)
+
+	attrs := map[string]string{
+		marker:   "true",
+		"source": "rego",
+	}
+
+	rules := coverageRegoFunc(func(
+		_ context.Context,
+		r graph.Resource,
+	) ([]graph.Edge, error) {
+		return []graph.Edge{{
+			From:       r.ID(),
+			To:         targetID,
+			Type:       graph.EdgeTypeOwns,
+			Attributes: attrs,
+		}}, nil
+	})
+
+	_, obj := coverageObjects(t)
+	obj.SetOwnerReferences(nil)
+	obj.SetResourceVersion("1")
+
+	d := New(nil, store, WithRegoEvaluator(rules))
+	d.handleUpsert(ctx, coverageFooGVR, "Foo", obj, token)
+
+	assertPreserved := func() {
+		t.Helper()
+
+		edges, err := store.ListEdges(
+			ctx, childID, graph.DirectionOutgoing,
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if len(edges) != 1 {
+			t.Fatalf("expected one Rego edge, got %+v", edges)
+		}
+
+		edge := edges[0]
+
+		if edge.From != childID ||
+			edge.To != targetID ||
+			edge.Type != graph.EdgeTypeOwns {
+			t.Fatalf("unexpected Rego edge: %+v", edge)
+		}
+
+		if _, exists := edge.Attributes[marker]; exists {
+			t.Fatal("Rego edge retained reserved ownership marker")
+		}
+
+		if edge.Attributes["source"] != "rego" {
+			t.Fatal("ordinary Rego attributes were lost")
+		}
+	}
+
+	assertPreserved()
+
+	// Evaluator-owned attributes may be shared or cached.
+	if attrs[marker] != "true" || attrs["source"] != "rego" {
+		t.Fatal("reconciliation mutated evaluator-owned attributes")
+	}
+
+	// A subsequent metadata-only reconciliation must preserve
+	// ownership emitted independently by the evaluator.
+	obj.SetResourceVersion("2")
+
+	withoutRego := New(nil, store)
+
+	withoutRego.handleUpsertEvent(
+		ctx,
+		coverageFooGVR,
+		"Foo",
+		obj,
+		token,
+		graph.EventTypeUpdate,
+	)
+
+	assertPreserved()
+}
