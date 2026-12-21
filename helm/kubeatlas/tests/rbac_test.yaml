@@ -150,3 +150,81 @@ tests:
       - equal:
           path: metadata.name
           value: RELEASE-NAME-kubeatlas
+
+  - it: grants read-only access to a single custom API group
+    template: clusterrole.yaml
+    set:
+      rbac.customReadAPIGroups:
+        - cilium.io
+    asserts:
+      - lengthEqual:
+          path: rules
+          count: 16
+      - equal:
+          path: rules[15].apiGroups
+          value: ["cilium.io"]
+      - equal:
+          path: rules[15].resources
+          value: ["*"]
+      - equal:
+          path: rules[15].verbs
+          value: ["get", "list", "watch"]
+
+  - it: grants read-only access to multiple custom API groups
+    template: clusterrole.yaml
+    set:
+      rbac.customReadAPIGroups:
+        - cilium.io
+        - gateway.networking.k8s.io
+    asserts:
+      - lengthEqual:
+          path: rules
+          count: 16
+      - equal:
+          path: rules[15].apiGroups
+          value: ["cilium.io", "gateway.networking.k8s.io"]
+      - equal:
+          path: rules[15].resources
+          value: ["*"]
+      - equal:
+          path: rules[15].verbs
+          value: ["get", "list", "watch"]
+      - notContains:
+          path: rules[15].apiGroups
+          content: "*"
+      - notContains:
+          path: rules[15].apiGroups
+          content: ""
+
+  - it: preserves default permissions when custom API groups are empty
+    template: clusterrole.yaml
+    set:
+      rbac.customReadAPIGroups: []
+    asserts:
+      - lengthEqual:
+          path: rules
+          count: 15
+
+  - it: skips ClusterRole creation when RBAC is disabled
+    template: clusterrole.yaml
+    set:
+      rbac.create: false
+      rbac.customReadAPIGroups:
+        - cilium.io
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: supports arbitrary valid custom API groups
+    template: clusterrole.yaml
+    set:
+      rbac.customReadAPIGroups:
+        - example.com
+        - platform.example.org
+    asserts:
+      - equal:
+          path: rules[15].apiGroups
+          value: ["example.com", "platform.example.org"]
+      - equal:
+          path: rules[15].verbs
+          value: ["get", "list", "watch"]

@@ -42,8 +42,21 @@ serviceAccount:
 # RBAC. The role's verbs are hard-coded in templates/clusterrole.yaml
 # to [get, list, watch] -- not exposed as a value -- so nobody can
 # disable the read-only invariant by editing values.yaml.
+
 rbac:
   create: true
+
+  # Additional API groups for read-only resource discovery.
+  # Grants get, list and watch on all resources within each group,
+  # including resources added in the future.
+  # Only enable groups whose contents are safe for KubeAtlas to read.
+  # Wildcard and core API groups are prohibited.
+  #
+  # Example:
+  # customReadAPIGroups:
+  #   - cilium.io
+  #   - gateway.networking.k8s.io
+  customReadAPIGroups: []
 
 # Pod-level security. All five fields are tightened by default; the
 # values.schema.json refuses to relax them below the spec's bar.

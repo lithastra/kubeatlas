@@ -61,12 +61,13 @@ Per-controller example values:
 | Key | Default | Notes |
 |---|---|---|
 | `rbac.create` | `true` | Disables only if you're managing the ClusterRole/ClusterRoleBinding out-of-band. |
+| `rbac.customReadAPIGroups` | `[]` | Additional non-core API groups for read-only resource discovery. |
 | `serviceAccount.create` | `true` | |
 | `serviceAccount.name` | `""` | Empty → derived from the release name. |
 | `serviceAccount.annotations` | `{}` | For IRSA / Workload Identity. |
 
-The ClusterRole's verbs are **hard-coded** to `[get, list, watch]`, and its API
-groups/resources are explicitly enumerated. It does not grant any permission
+The ClusterRole's verbs are **hard-coded** to `[get, list, watch]`. By
+default, the chart explicitly enumerates its API groups and resources. It does not grant any permission
 on core/v1 Secrets and does not use a wildcard across API groups. Kubernetes
 RBAC cannot return Secret metadata without returning the complete object, so
 granting Secret access out of band weakens KubeAtlas's supported security
@@ -80,6 +81,40 @@ Kubernetes Secrets that cert-manager or CloudNativePG creates or references.
 Another rule pack may require an operator-managed read-only ClusterRole for its
 exact non-core API group and resources; do not solve that requirement with
 `apiGroups: ["*"]` and `resources: ["*"]`.
+
+#### Additional API groups for resource discovery
+
+When `rbac.create` is enabled, use `rbac.customReadAPIGroups` to grant
+read-only access to additional API groups without maintaining a separate
+ClusterRole.
+
+```yaml
+rbac:
+  create: true
+  customReadAPIGroups:
+    - cilium.io
+    - gateway.networking.k8s.io
+```
+
+The chart grants `get`, `list`, and `watch` on all resources within each
+configured API group. The default empty list preserves existing permissions.
+The schema rejects empty, wildcard, duplicate, and invalid API group names.
+
+**Security considerations**
+
+- Only enable API groups whose resources are safe for KubeAtlas to read.
+- Resource wildcards include current and future resources and subresources
+  within each configured API group.
+- Custom resources may contain sensitive information even when access to
+  core Kubernetes Secrets is denied.
+- Use an operator-managed ClusterRole when access must be restricted to
+  individual resource types.
+
+Additional permissions allow resource discovery. Deriving relationships
+between custom resources may require a compatible rule pack.
+
+For federated deployments, configure the required permissions independently
+on each member cluster. See [multi-cluster installation](./multicluster.md).
 
 ### Security context
 

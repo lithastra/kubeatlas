@@ -43,7 +43,19 @@
     "rbac": {
       "type": "object",
       "properties": {
-        "create": { "type": "boolean" }
+        "create": { "type": "boolean" },
+        "customReadAPIGroups": {
+          "type": "array",
+          "description": "Additional non-core API groups for read-only discovery.",
+          "uniqueItems": true,
+          "default": [],
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253,
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$"
+          }
+        }
       }
     },
     "podSecurityContext": {
