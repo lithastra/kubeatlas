@@ -574,3 +574,88 @@ func TestCRDOwnershipPreservesRegoEdges(t *testing.T) {
 		})
 	}
 }
+
+func TestCRDOwnershipMultipleOwners(t *testing.T) {
+	ctx := context.Background()
+	store := memory.New()
+	tracker := operations.NewCoverageTracker(time.Minute)
+	token := newOwnershipCoverage(t, tracker, "")
+
+	d := New(nil, store)
+
+	_, obj := coverageObjects(t)
+
+	const childID = "default/Foo/demo"
+
+	steps := []struct {
+		name    string
+		version string
+		owners  []string
+	}{
+		{"initial owners", "1", []string{"a", "b"}},
+		{"reordered owners", "2", []string{"b", "a"}},
+		{"remove one owner", "3", []string{"b"}},
+		{"add another owner", "4", []string{"b", "c"}},
+		{"replace all owners", "5", []string{"a"}},
+		{"remove all owners", "6", nil},
+	}
+
+	for i, step := range steps {
+		var refs []metav1.OwnerReference
+		want := make(map[string]bool)
+
+		for _, name := range step.owners {
+			parent := "parent-" + name
+
+			refs = append(refs, metav1.OwnerReference{
+				APIVersion: "v1",
+				Kind:       "ConfigMap",
+				Name:       parent,
+				UID:        types.UID(parent + "-uid"),
+			})
+
+			want["default/ConfigMap/"+parent] = true
+		}
+
+		obj.SetResourceVersion(step.version)
+		obj.SetOwnerReferences(refs)
+
+		event := graph.EventTypeUpdate
+		if i == 0 {
+			event = graph.EventTypeAdd
+		}
+
+		d.handleUpsertEvent(
+			ctx, coverageFooGVR, "Foo",
+			obj, token, event,
+		)
+
+		edges, err := store.ListEdges(
+			ctx, childID, graph.DirectionOutgoing,
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if len(edges) != len(want) {
+			t.Fatalf("%s: expected %d edges, got %+v",
+				step.name, len(want), edges)
+		}
+
+		for _, edge := range edges {
+			if edge.Type != graph.EdgeTypeOwns ||
+				edge.From != childID ||
+				!want[edge.To] {
+				t.Fatalf("%s: unexpected edge %+v",
+					step.name, edge)
+			}
+
+			delete(want, edge.To)
+		}
+
+		if len(want) != 0 {
+			t.Fatalf("%s: missing owners %v",
+				step.name, want)
+		}
+	}
+}
